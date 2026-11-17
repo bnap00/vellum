@@ -1,0 +1,55 @@
+{
+  "name": "vellum",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-knowledge, end-to-end encrypted markdown notes. Runs on Cloudflare Workers or Docker.",
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:web": "vite --config web/vite.config.ts",
+    "dev:api": "PORT=8788 node --disable-warning=ExperimentalWarning --watch server/src/node.ts",
+    "dev:worker": "npm run build && wrangler dev",
+    "build": "vite build --config web/vite.config.ts",
+    "typecheck": "tsc -p server && tsc -p web",
+    "start": "node --disable-warning=ExperimentalWarning server/src/node.ts",
+    "cf:db:create": "wrangler d1 create vellum",
+    "cf:migrate": "wrangler d1 migrations apply vellum --remote",
+    "cf:migrate:local": "wrangler d1 migrations apply vellum --local",
+    "deploy": "npm run build && wrangler d1 migrations apply vellum --remote && wrangler deploy"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.8",
+    "hono": "^4.13.19"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261117.1",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/search": "^6.7.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@lezer/highlight": "^1.2.5",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "codemirror": "^6.0.2",
+    "concurrently": "^10.0.7",
+    "dompurify": "^3.4.18",
+    "fflate": "^0.8.3",
+    "lucide-react": "^1.73.0",
+    "marked": "^18.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "wrangler": "^4.163.0",
+    "zustand": "^5.1.0"
+  }
+}

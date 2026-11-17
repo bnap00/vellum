@@ -1,0 +1,4 @@
+notes.example.com {
+	encode zstd gzip
+	reverse_proxy vellum:8787
+}

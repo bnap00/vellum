@@ -1,0 +1,34 @@
+services:
+  vellum:
+    build: .
+    image: vellum:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"   # put a TLS reverse proxy in front (see caddy below)
+    environment:
+      REGISTRATION: first        # open | first | closed
+      MAX_STORAGE_MB: "1024"
+      TRUST_PROXY: "true"        # trust X-Forwarded-For from the proxy for rate limiting
+      COOKIE_SECURE: "true"
+    volumes:
+      - vellum-data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  # Optional automatic HTTPS. WebCrypto requires a secure context (HTTPS or localhost).
+  # Set your domain in Caddyfile, then: docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [vellum]
+
+volumes:
+  vellum-data:
+  caddy-data:

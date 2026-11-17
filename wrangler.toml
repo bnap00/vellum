@@ -1,0 +1,38 @@
+name = "vellum"
+main = "server/src/worker.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+routes = [
+  { pattern = "vault.bnap.dev", custom_domain = true }
+]
+workers_dev = false
+preview_urls = false
+
+
+# Static app is served straight from Cloudflare's edge; only /api/* runs the Worker.
+[assets]
+directory = "./web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[vars]
+# open  = anyone can create an account
+# first = only the first account (personal vault) — recommended default
+# closed = nobody
+REGISTRATION = "first"
+MAX_STORAGE_MB = "1024"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vellum"
+# Replace with the id printed by `npm run cf:db:create`
+database_id = "ef35d9a9-1be3-4cf5-9126-c8546926148f"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "vellum-blobs"
+
+[observability]
+enabled = true
