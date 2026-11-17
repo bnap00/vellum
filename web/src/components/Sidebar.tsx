@@ -1,12 +1,13 @@
 import { useMemo, useState, type DragEvent } from 'react';
 import {
   ChevronRight, FilePlus, FolderPlus, FileText, Folder, FolderOpen, Image, Paperclip, MoreHorizontal, Pencil, Trash2,
-  Pin, PinOff, ChevronsDownUp, Search, Hash, Files, X, Star, ArrowDownAZ, Clock,
+  Pin, PinOff, ChevronsDownUp, Search, Hash, Files, X, Star, ArrowDownAZ, Clock, CornerDownLeft, Copy,
 } from 'lucide-react';
+import { copyEmbed, insertIntoNote } from '../lib/assets';
 import { set, useStore } from '../store';
 import { basename, dirname, noteTitle, type Item, type Note } from '../lib/model';
 import { noteMeta, tagCounts } from '../lib/derived';
-import { downloadAttachment, moveItem, newFolder, newNote, openNote, renameItem, togglePin, trashItems } from '../lib/actions';
+import { deletePermanently, downloadAttachment, moveItem, newFolder, newNote, openNote, renameItem, togglePin, trashItems } from '../lib/actions';
 import { confirmDialog, openMenu, promptText, type MenuItem } from './overlays';
 
 interface TreeNode { name: string; path: string; folder?: Item; children: Map<string, TreeNode>; files: Item[] }
@@ -37,7 +38,11 @@ function itemMenu(it: Item): MenuItem[] {
     out.push({ label: 'New folder here', icon: <FolderPlus size={15} />, onClick: async () => { const n = await promptText('New folder', '', { placeholder: 'Folder name', confirmLabel: 'Create' }); if (n) void newFolder(it.path, n); } });
   }
   if (it.type === 'note') out.push({ label: it.pinned ? 'Unpin' : 'Pin to top', icon: it.pinned ? <PinOff size={15} /> : <Pin size={15} />, onClick: () => togglePin(it) });
-  if (it.type === 'attachment') out.push({ label: 'Download', icon: <Paperclip size={15} />, onClick: () => void downloadAttachment(it) });
+  if (it.type === 'attachment') {
+    out.push({ label: 'Insert into note', icon: <CornerDownLeft size={15} />, onClick: () => insertIntoNote(it) });
+    out.push({ label: 'Copy embed code', icon: <Copy size={15} />, onClick: () => void copyEmbed(it) });
+    out.push({ label: 'Download', icon: <Paperclip size={15} />, onClick: () => void downloadAttachment(it) });
+  }
   out.push({
     label: 'Rename', icon: <Pencil size={15} />,
     onClick: async () => {
@@ -53,12 +58,15 @@ function itemMenu(it: Item): MenuItem[] {
       if (n !== null) moveItem(it, n.split('/').map((s) => s.trim()).filter(Boolean).join('/'));
     },
   });
+  const name = it.type === 'note' ? noteTitle(it.path) : basename(it.path);
+  out.push({ label: 'Move to trash', icon: <Trash2 size={15} />, divider: true, onClick: () => trashItems(it) });
   out.push({
-    label: 'Delete', icon: <Trash2 size={15} />, danger: true, divider: true,
+    label: 'Delete permanently', icon: <Trash2 size={15} />, danger: true,
     onClick: async () => {
-      const name = it.type === 'note' ? noteTitle(it.path) : basename(it.path);
-      const ok = await confirmDialog(`Delete “${name}”?`, it.type === 'folder' ? 'The folder and everything inside it will be deleted on all your devices.' : 'This will be deleted on all your devices.', { danger: true, confirmLabel: 'Delete' });
-      if (ok) trashItems(it);
+      const ok = await confirmDialog(`Permanently delete “${name}”?`,
+        it.type === 'folder' ? 'The folder and everything inside it will be removed from every device and the server. This cannot be undone.' : 'It will be removed from every device and the server. This cannot be undone.',
+        { danger: true, confirmLabel: 'Delete permanently' });
+      if (ok) await deletePermanently(it);
     },
   });
   return out;

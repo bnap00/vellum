@@ -157,12 +157,42 @@ function moveFolder(from: string, to: string): boolean {
   return true;
 }
 
+/** Items affected by acting on `item` (a folder covers everything inside it). */
+function affected(item: Item): Item[] {
+  if (item.type !== 'folder') return [item];
+  return Object.values(get().items).filter((i) => i.path === item.path || i.path.startsWith(item.path + '/'));
+}
+
+/** Move to trash (recoverable for 30 days). Folders are structure only, so they're removed. */
 export function trashItems(item: Item) {
-  const all = Object.values(get().items);
-  const targets = item.type === 'folder' ? all.filter((i) => i.path === item.path || i.path.startsWith(item.path + '/')) : [item];
-  for (const t of targets) if (t.type === 'attachment') void deleteAttachment(t as Attachment);
+  const now = Date.now();
+  const targets = affected(item);
+  const wasOpen = targets.some((t) => t.id === get().activeId);
+  for (const t of targets) if (t.type !== 'folder') saveItem({ ...t, trashed: now } as Item, true);
+  deleteItems(targets.filter((t) => t.type === 'folder').map((t) => t.id));
+  if (wasOpen && isMobile()) set({ mobilePane: 'list' });
+  const n = targets.filter((t) => t.type !== 'folder').length;
+  toast(n === 1 ? 'Moved to trash' : `Moved ${n} items to trash`);
+}
+
+export function restoreItem(item: Item) {
+  if (item.type === 'folder') return;
+  const { trashed: _t, ...rest } = item;
+  saveItem({ ...rest, path: uniquePath(rest.path, item.id) } as Item, true);
+  if (dirname(rest.path)) set((s) => ({ expanded: { ...s.expanded, [dirname(rest.path)]: true } }));
+}
+
+/** Irreversible: removes the item everywhere, including the encrypted file on the server. */
+export async function deletePermanently(item: Item) {
+  const targets = affected(item);
+  const wasOpen = targets.some((t) => t.id === get().activeId);
+  for (const t of targets) if (t.type === 'attachment') await deleteAttachment(t as Attachment);
   deleteItems(targets.filter((t) => t.type !== 'attachment').map((t) => t.id));
-  if (isMobile() && targets.some((t) => t.id === get().activeId)) set({ mobilePane: 'list' });
+  if (wasOpen && isMobile()) set({ mobilePane: 'list' });
+}
+
+export async function emptyTrash() {
+  for (const t of Object.values(get().trash)) await deletePermanently(t);
 }
 
 export async function downloadAttachment(a: Attachment) {

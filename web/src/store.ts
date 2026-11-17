@@ -41,6 +41,12 @@ interface State {
   account: Account | null;
   registrationOpen: boolean;
   items: Record<string, Item>;
+  /** Trashed notes/attachments, kept out of `items` so search, links and the tree ignore them. */
+  trash: Record<string, Item>;
+  /** True once the first sync after unlock completed (orphan detection is only reliable then). */
+  synced: boolean;
+  assets: null | 'unused' | 'hidden' | 'trash';
+  orphanNotice: number;
   activeId: string | null;
   history: string[];
   view: 'note' | 'graph';
@@ -67,6 +73,10 @@ export const useStore = create<State>(() => ({
   account: null,
   registrationOpen: false,
   items: {},
+  trash: {},
+  synced: false,
+  assets: null,
+  orphanNotice: 0,
   activeId: null,
   history: [],
   view: 'note',

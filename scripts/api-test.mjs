@@ -43,6 +43,9 @@ ok(r.body.items.length === 15 && new Set(seqs).size === 15, 'concurrent pushes a
 r = await call('PUT', '/api/blobs/blob-00001', new Uint8Array(64).fill(3), true); ok(r.status === 200, 'blob put');
 r = await call('GET', '/api/blobs/blob-00001'); ok(r.body.byteLength === 64, 'blob get');
 r = await call('GET', '/api/usage'); ok(r.body.blobBytes === 64, 'usage');
+r = await call('GET', '/api/blobs'); ok(r.body.blobs.length === 1 && r.body.blobs[0].id === 'blob-00001', 'list blobs');
+r = await call('DELETE', '/api/blobs/blob-00001'); ok(r.status === 200, 'delete blob');
+r = await call('GET', '/api/blobs'); ok(r.body.blobs.length === 0, 'blob gone from list');
 const saved = cookie;
 r = await call('POST', '/api/auth/logout'); ok(r.status === 200, 'logout');
 cookie = saved; r = await call('GET', '/api/auth/me'); ok(r.status === 401, 'old session revoked');

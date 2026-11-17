@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { FilePlus, CalendarDays, Search, Network, Lock, Settings, RefreshCw, BookOpen, PanelLeft, PanelRight, Download, Moon, FolderPlus, Shuffle, Command } from 'lucide-react';
+import { FilePlus, CalendarDays, Search, Network, Lock, Settings, RefreshCw, BookOpen, PanelLeft, PanelRight, Download, Moon, FolderPlus, Shuffle, Command, ImageOff, EyeOff, Trash2 } from 'lucide-react';
 import { get, set } from '../store';
 import { exportZip, newFolder, newNote, openDaily, openNote } from './actions';
 import { lock, sync, updateSettings } from './vault';
@@ -25,6 +25,9 @@ export function commands(): Cmd[] {
     { id: 'right', label: 'Toggle backlinks & outline', icon: <PanelRight size={15} />, run: () => set({ rightOpen: !get().rightOpen }) },
     { id: 'theme', label: 'Cycle theme (system / light / dark)', icon: <Moon size={15} />, run: () => { const t = get().settings.theme; void updateSettings({ theme: t === 'system' ? 'light' : t === 'light' ? 'dark' : 'system' }); } },
     { id: 'sync', label: 'Sync now', hint: `${m}S`, icon: <RefreshCw size={15} />, run: () => void sync() },
+    { id: 'unused', label: 'Review unused attachments', icon: <ImageOff size={15} />, run: () => set({ assets: 'unused' }) },
+    { id: 'hidden', label: 'Show hidden attachments', icon: <EyeOff size={15} />, run: () => set({ assets: 'hidden' }) },
+    { id: 'trash', label: 'Open trash', icon: <Trash2 size={15} />, run: () => set({ assets: 'trash' }) },
     { id: 'export', label: 'Export vault as Markdown (.zip)', icon: <Download size={15} />, run: () => void exportZip() },
     { id: 'settings', label: 'Open settings', hint: `${m},`, icon: <Settings size={15} />, run: () => set({ settingsOpen: true }) },
     { id: 'lock', label: 'Lock vault', hint: `${m}Shift+L`, icon: <Lock size={15} />, run: () => void lock() },

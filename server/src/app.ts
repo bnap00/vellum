@@ -190,6 +190,7 @@ export function createApp(deps: Deps) {
   app.use('/auth/change-password', auth);
   app.use('/account', auth);
   app.use('/sync', auth);
+  app.use('/blobs', auth);
   app.use('/blobs/*', auth);
   app.use('/usage', auth);
 
@@ -341,6 +342,15 @@ export function createApp(deps: Deps) {
   );
 
   // ---------- encrypted attachments ----------
+  // Lists this user's blob ids so the client (which alone can read attachment metadata)
+  // can find and delete orphans.
+  app.get('/blobs', async (c) => {
+    const rows = await db.all<{ id: string; size: number; created_at: number }>(
+      'SELECT id, size, created_at FROM blobs WHERE user_id = ?', c.get('userId'),
+    );
+    return c.json({ blobs: rows.map((r) => ({ id: r.id, size: r.size, createdAt: r.created_at })) });
+  });
+
   app.put(
     '/blobs/:id',
     bodyLimit({ maxSize: MAX_BLOB_BYTES, onError: (c) => c.json({ error: 'Attachment too large (25 MB max)' }, 413) }),

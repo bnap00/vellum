@@ -11,6 +11,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } 
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { mdHighlight, livePreview, wikiCompletion, tagCompletion, wrapSelection, toggleTask, insertText } from '../lib/editor-ext';
 import { addAttachment } from '../lib/vault';
+import { editorRef } from '../lib/editor-ref';
 import { followLink } from '../lib/actions';
 import { get, set, toast, useStore } from '../store';
 import type { Note } from '../lib/model';
@@ -136,6 +137,8 @@ export function Editor({ note, onChange, onView }: Props) {
     });
     const v = new EditorView({ state, parent: host.current! });
     view.current = v;
+    editorRef.view = v;
+    editorRef.noteId = note.id;
     lastEmitted.current = note.content;
     onView?.(v);
     if (!note.content.trim() || Date.now() - note.created < 3000) {
@@ -144,6 +147,7 @@ export function Editor({ note, onChange, onView }: Props) {
     }
     return () => {
       onView?.(null);
+      if (editorRef.view === v) { editorRef.view = null; editorRef.noteId = null; }
       v.destroy();
       view.current = null;
     };

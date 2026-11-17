@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   Files, Search, Network, CalendarDays, Settings, Lock, Command, Plus, Cloud, CloudOff, RefreshCw, AlertTriangle, KeyRound, Shuffle,
+  ImageOff, Trash2,
 } from 'lucide-react';
+import { AssetsDialog, OrphanNotice, useUnusedCount } from './Assets';
 import { get, set, useStore } from '../store';
 import { Sidebar } from './Sidebar';
 import { NotePane } from './NotePane';
@@ -56,6 +58,7 @@ function StatusBar() {
 }
 
 function Ribbon() {
+  const unused = useUnusedCount();
   const view = useStore((s) => s.view);
   const tab = useStore((s) => s.sideTab);
   const open = useStore((s) => s.sidebarOpen);
@@ -70,6 +73,13 @@ function Ribbon() {
       <button className="rb" onClick={() => { const ns = Object.values(get().items).filter((i) => i.type === 'note'); if (ns.length) openNote(ns[Math.floor(Math.random() * ns.length)].id); }} title="Random note" aria-label="Random note"><Shuffle size={19} /></button>
       <button className="rb" onClick={() => set({ palette: 'commands' })} title="Command palette (Ctrl+P)" aria-label="Command palette"><Command size={19} /></button>
       <span className="grow" />
+      <div className="rb-anchor">
+        <button className="rb" onClick={() => set({ assets: 'unused' })} title="Unused attachments" aria-label={`Unused attachments${unused ? ` (${unused})` : ''}`}>
+          <ImageOff size={19} />{unused > 0 && <span className="badge">{unused > 99 ? '99+' : unused}</span>}
+        </button>
+        <OrphanNotice />
+      </div>
+      <button className="rb" onClick={() => set({ assets: 'trash' })} title="Trash" aria-label="Trash"><Trash2 size={19} /></button>
       <button className="rb" onClick={() => void lock()} title="Lock vault (Ctrl+Shift+L)" aria-label="Lock vault"><Lock size={19} /></button>
       <button className="rb" onClick={() => set({ settingsOpen: true })} title="Settings (Ctrl+,)" aria-label="Settings"><Settings size={19} /></button>
     </nav>
@@ -91,12 +101,19 @@ function MobileNav() {
 }
 
 function MobileListHeader() {
+  const unused = useUnusedCount();
   return (
     <header className="mobile-list-header">
       <Logo size={24} />
       <h1>Vellum</h1>
       <span className="grow" />
       <SyncBadge />
+      <div className="rb-anchor">
+        <button className="icon-btn badge-host" aria-label={`Attachments and trash${unused ? ` (${unused} unused)` : ''}`} onClick={() => set({ assets: unused ? 'unused' : 'trash' })}>
+          <ImageOff size={19} />{unused > 0 && <span className="badge">{unused > 99 ? '99+' : unused}</span>}
+        </button>
+        <OrphanNotice />
+      </div>
       <button className="icon-btn" aria-label="Command palette" onClick={() => set({ palette: 'commands' })}><Command size={19} /></button>
       <button className="icon-btn" aria-label="Lock vault" onClick={() => void lock()}><Lock size={19} /></button>
       <button className="icon-btn" aria-label="Settings" onClick={() => set({ settingsOpen: true })}><Settings size={19} /></button>
@@ -124,6 +141,7 @@ export function Workspace() {
       <MobileNav />
       <CommandPalette />
       <SettingsModal />
+      <AssetsDialog />
     </div>
   );
 }

@@ -1,6 +1,6 @@
-export interface NoteData { type: 'note'; path: string; content: string; created: number; modified: number; pinned?: boolean }
+export interface NoteData { type: 'note'; path: string; content: string; created: number; modified: number; pinned?: boolean; trashed?: number }
 export interface FolderData { type: 'folder'; path: string; created: number }
-export interface AttachmentData { type: 'attachment'; path: string; mime: string; size: number; blobId: string; created: number }
+export interface AttachmentData { type: 'attachment'; path: string; mime: string; size: number; blobId: string; created: number; trashed?: number; keep?: boolean }
 export type ItemData = NoteData | FolderData | AttachmentData;
 export type Item = ItemData & { id: string };
 export type Note = NoteData & { id: string };

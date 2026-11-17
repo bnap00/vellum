@@ -152,12 +152,14 @@ async function afterUnlock(key: CryptoKey) {
   records.clear();
   const all = await idb.getAll<LocalRecord>('items');
   const items: Record<string, Item> = {};
+  const trash: Record<string, Item> = {};
   let failed = 0;
   await Promise.all(all.map(async (r) => {
     records.set(r.id, r);
     if (r.deleted) return;
     try {
-      items[r.id] = { ...(await decryptItem<ItemData>(key, r.id, r.data)), id: r.id };
+      const it = { ...(await decryptItem<ItemData>(key, r.id, r.data)), id: r.id } as Item;
+      (it.type !== 'folder' && it.trashed ? trash : items)[r.id] = it;
     } catch {
       failed++;
     }
@@ -166,7 +168,7 @@ async function afterUnlock(key: CryptoKey) {
   const lastNote = await idb.get<string>('meta', 'lastNote');
   const fromHash = /#note=([\w-]+)/.exec(location.hash)?.[1];
   const activeId = [fromHash, lastNote].find((id) => id && items[id]?.type === 'note') ?? null;
-  set({ items, phase: 'ready', activeId, pending: countDirty(), sync: navigator.onLine ? 'idle' : 'offline' });
+  set({ items, trash, synced: false, phase: 'ready', activeId, pending: countDirty(), sync: navigator.onLine ? 'idle' : 'offline' });
   startTimers();
   void sync();
 }
@@ -196,12 +198,12 @@ export async function lock() {
   records.clear();
   revokeBlobUrls();
   await idb.del('meta', 'deviceKey');
-  set({ phase: 'locked', items: {}, activeId: null, palette: null, settingsOpen: false });
+  set({ phase: 'locked', items: {}, trash: {}, synced: false, assets: null, orphanNotice: 0, activeId: null, palette: null, settingsOpen: false });
 }
 
 async function resetLocal() {
   await Promise.all([idb.clear('items'), idb.clear('blobs'), idb.del('meta', 'cursor'), idb.del('meta', 'deviceKey'),
-    idb.del('meta', 'pendingBlobs'), idb.del('meta', 'lastNote'), idb.del('meta', 'account')]);
+    idb.del('meta', 'pendingBlobs'), idb.del('meta', 'pendingBlobDeletes'), idb.del('meta', 'seenOrphans'), idb.del('meta', 'lastSweep'), idb.del('meta', 'lastNote'), idb.del('meta', 'account')]);
   records.clear();
 }
 
@@ -217,7 +219,7 @@ export async function logout(force = false) {
   vaultKey = null;
   revokeBlobUrls();
   await resetLocal();
-  set({ phase: 'auth', account: null, items: {}, activeId: null, pending: 0, settingsOpen: false, sync: 'idle' });
+  set({ phase: 'auth', account: null, items: {}, trash: {}, synced: false, assets: null, orphanNotice: 0, activeId: null, pending: 0, settingsOpen: false, sync: 'idle' });
   await loadServerConfig();
 }
 
@@ -256,6 +258,33 @@ export const logoutOthers = () => api<{ revoked: number }>('POST', '/auth/logout
 
 // ---------------------------------------------------------------- items
 
+/**
+ * Single entry point for changing decrypted items in memory. Routes trashed items to
+ * `trash`, live ones to `items`, removes nulls, and drops cached ciphertext of
+ * attachments that disappeared (e.g. deleted on another device).
+ */
+function applyItems(changes: Record<string, Item | null>) {
+  const gone: string[] = [];
+  set((st) => {
+    const items = { ...st.items };
+    const trash = { ...st.trash };
+    let activeId = st.activeId;
+    for (const [id, it] of Object.entries(changes)) {
+      const prev = items[id] ?? trash[id];
+      delete items[id];
+      delete trash[id];
+      if (it) (it.type !== 'folder' && it.trashed ? trash : items)[id] = it;
+      else if (prev?.type === 'attachment') gone.push(prev.blobId);
+      if (activeId === id && !items[id]) activeId = null;
+    }
+    return { items, trash, activeId };
+  });
+  for (const b of gone) void idb.del('blobs', b);
+}
+
+/** Current decrypted item, live or trashed. */
+export const findItem = (id: string): Item | undefined => get().items[id] ?? get().trash[id];
+
 function countDirty() {
   let n = 0;
   for (const r of records.values()) if (r.dirty) n++;
@@ -270,7 +299,7 @@ export async function createItem(data: ItemData): Promise<Item> {
 
 /** Update the in-memory item immediately and persist (encrypt + IndexedDB) shortly after. */
 export function saveItem(item: Item, immediate = false) {
-  set((s) => ({ items: { ...s.items, [item.id]: item } }));
+  applyItems({ [item.id]: item });
   const t = persistTimers.get(item.id);
   if (t) clearTimeout(t);
   if (immediate) void persist(item.id);
@@ -291,7 +320,7 @@ function persist(id: string): Promise<void> {
 async function persistNow(id: string) {
   const my = epoch;
   if (!vaultKey) return;
-  const item = get().items[id];
+  const item = findItem(id);
   const rec: LocalRecord = records.get(id) ?? { id, version: 0, data: '', deleted: false, dirty: 1 };
   if (item) {
     const { id: _omit, ...data } = item;
@@ -321,11 +350,7 @@ export async function flush() {
 }
 
 export function deleteItems(ids: string[]) {
-  set((s) => {
-    const items = { ...s.items };
-    for (const id of ids) delete items[id];
-    return { items, activeId: s.activeId && ids.includes(s.activeId) ? null : s.activeId };
-  });
+  applyItems(Object.fromEntries(ids.map((id) => [id, null])));
   for (const id of ids) void persist(id);
 }
 
@@ -349,16 +374,17 @@ export function uniquePath(path: string, exceptId?: string): string {
 
 // ---------------------------------------------------------------- attachments
 
-let pendingBlobsChain: Promise<unknown> = Promise.resolve();
-/** Serialised read-modify-write of the upload queue. */
-function updatePendingBlobs(fn: (ids: string[]) => string[]): Promise<void> {
-  const run = pendingBlobsChain.then(async () => {
-    const cur = (await idb.get<string[]>('meta', 'pendingBlobs')) ?? [];
-    await idb.put('meta', fn(cur), 'pendingBlobs');
+let metaListChain: Promise<unknown> = Promise.resolve();
+/** Serialised read-modify-write of a string list in meta (upload/delete queues). */
+function updateMetaList(key: 'pendingBlobs' | 'pendingBlobDeletes', fn: (ids: string[]) => string[]): Promise<void> {
+  const run = metaListChain.then(async () => {
+    const cur = (await idb.get<string[]>('meta', key)) ?? [];
+    await idb.put('meta', fn(cur), key);
   });
-  pendingBlobsChain = run.catch(() => {});
+  metaListChain = run.catch(() => {});
   return run;
 }
+const updatePendingBlobs = (fn: (ids: string[]) => string[]) => updateMetaList('pendingBlobs', fn);
 
 const blobUrls = new Map<string, string>();
 function revokeBlobUrls() {
@@ -405,10 +431,67 @@ export async function attachmentBytes(a: Attachment): Promise<Bytes | null> {
   return enc ? decryptBlob(vaultKey, a.blobId, enc) : null;
 }
 
+/** Permanent delete. The server-side blob delete is queued and retried until it succeeds. */
 export async function deleteAttachment(a: Attachment) {
   deleteItems([a.id]);
   await idb.del('blobs', a.blobId);
-  api('DELETE', `/blobs/${a.blobId}`).catch(() => {});
+  await updatePendingBlobs((ids) => ids.filter((id) => id !== a.blobId));
+  await updateMetaList('pendingBlobDeletes', (ids) => (ids.includes(a.blobId) ? ids : [...ids, a.blobId]));
+  scheduleSync(300);
+}
+
+/** Blob ids referenced by any attachment we know of (live or trashed). */
+function knownBlobIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const it of [...Object.values(get().items), ...Object.values(get().trash)]) if (it.type === 'attachment') ids.add(it.blobId);
+  return ids;
+}
+
+async function processBlobDeletes() {
+  const pending = (await idb.get<string[]>('meta', 'pendingBlobDeletes')) ?? [];
+  if (!pending.length) return;
+  // Wait until every deletion has been acknowledged by the server; a conflict may yet restore the attachment.
+  for (const r of records.values()) if (r.dirty && r.deleted) return;
+  const known = knownBlobIds();
+  const done = new Set<string>();
+  for (const id of pending) {
+    if (known.has(id)) { done.add(id); continue; } // restored or re-linked: cancel the delete
+    try {
+      await api('DELETE', `/blobs/${id}`);
+      done.add(id);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 0 || e.status === 401)) break;
+    }
+  }
+  await updateMetaList('pendingBlobDeletes', (ids) => ids.filter((id) => !done.has(id)));
+}
+
+const TRASH_DAYS = 30;
+const SWEEP_EVERY = 24 * 3600_000;
+const SWEEP_MIN_AGE = 3600_000;
+
+/**
+ * Housekeeping that needs a complete view of the vault, so it runs only after a full sync:
+ * purge trash older than 30 days, and delete server blobs no attachment references.
+ */
+async function maintenance(my: number) {
+  const cutoff = Date.now() - TRASH_DAYS * 86400_000;
+  for (const it of Object.values(get().trash)) {
+    if (it.type !== 'folder' && it.trashed && it.trashed < cutoff) {
+      if (it.type === 'attachment') await deleteAttachment(it); else deleteItems([it.id]);
+    }
+  }
+  const last = (await idb.get<number>('meta', 'lastSweep')) ?? 0;
+  if (Date.now() - last < SWEEP_EVERY || my !== epoch) return;
+  const res = await api<{ blobs: { id: string; createdAt: number }[] }>('GET', '/blobs');
+  if (my !== epoch) return;
+  const known = knownBlobIds();
+  for (const id of (await idb.get<string[]>('meta', 'pendingBlobs')) ?? []) known.add(id);
+  // Skip very recent blobs: another device may have uploaded one whose metadata hasn't synced yet.
+  const orphans = res.blobs.filter((b) => !known.has(b.id) && Date.now() - b.createdAt > SWEEP_MIN_AGE).map((b) => b.id);
+  if (orphans.length) await updateMetaList('pendingBlobDeletes', (ids) => [...new Set([...ids, ...orphans])]);
+  await idb.put('meta', Date.now(), 'lastSweep');
+  if (orphans.length) await processBlobDeletes();
 }
 
 // ---------------------------------------------------------------- sync
@@ -440,11 +523,18 @@ async function syncOnce() {
   try {
     await flush();
     if (my !== epoch) return;
-    await uploadPendingBlobs();
+    const uploaded = await uploadPendingBlobs();
     if (my !== epoch) return;
-    await push(my);
+    await push(my, uploaded);
     if (my !== epoch) return;
+    await prunePendingBlobs(uploaded);
     await pull(my);
+    if (my !== epoch) return;
+    await processBlobDeletes();
+    if (my !== epoch) return;
+    if (!get().synced) set({ synced: true });
+    // Housekeeping must never surface as a sync failure; it retries on the next sync.
+    await maintenance(my).catch((e) => console.warn('maintenance skipped', e));
     if (my !== epoch) return;
     set({ sync: 'idle', syncError: null, lastSync: Date.now(), pending: countDirty() });
   } catch (e) {
@@ -455,27 +545,51 @@ async function syncOnce() {
   }
 }
 
-async function uploadPendingBlobs() {
+/** Uploads queued ciphertext. Returns the blob ids confirmed on the server this sync. */
+async function uploadPendingBlobs(): Promise<Set<string>> {
   const pending = (await idb.get<string[]>('meta', 'pendingBlobs')) ?? [];
-  if (!pending.length) return;
+  const uploaded = new Set<string>();
+  if (!pending.length) return uploaded;
   const done = new Set<string>();
   for (const id of pending) {
     const data = await idb.get<Bytes>('blobs', id);
     if (!data) { done.add(id); continue; }
     try {
-      await putBlob(id, data);
-      done.add(id);
+      await putBlob(id, data); // 409 (already there) counts as success
+      uploaded.add(id);
     } catch (e) {
       if (e instanceof ApiError && (e.status === 0 || e.status === 401)) break;
       toast(`Attachment upload failed: ${(e as Error).message}`, 'error');
     }
   }
-  // Only drop what we uploaded; ids queued meanwhile stay.
   await updatePendingBlobs((ids) => ids.filter((id) => !done.has(id)));
+  return uploaded;
 }
 
-async function push(my: number) {
-  const dirty = [...records.values()].filter((r) => r.dirty);
+/**
+ * After a push: an upload leaves the queue only once its attachment's metadata is acknowledged
+ * (record clean). Until then it is re-sent each sync, so a blob swept by another device in the
+ * meantime is restored before the metadata that references it is published.
+ */
+async function prunePendingBlobs(uploaded: Set<string>) {
+  const acked = new Set<string>();
+  for (const it of [...Object.values(get().items), ...Object.values(get().trash)]) {
+    if (it.type !== 'attachment' || !uploaded.has(it.blobId)) continue;
+    const r = records.get(it.id);
+    if (r && !r.dirty && r.version > 0) acked.add(it.blobId);
+  }
+  await updatePendingBlobs((ids) => ids.filter((id) => !acked.has(id)));
+}
+
+async function push(my: number, uploaded: Set<string>) {
+  // A never-published attachment may only publish once its ciphertext was confirmed on the
+  // server in this sync. Published attachments (version > 0) were only ever published that
+  // way, so later edits (rename, hide, trash) are safe. Held-back records stay dirty and retry.
+  const blocked = (r: LocalRecord) => {
+    const it = findItem(r.id);
+    return it?.type === 'attachment' && !r.deleted && r.version === 0 && !uploaded.has(it.blobId);
+  };
+  const dirty = [...records.values()].filter((r) => r.dirty && !blocked(r));
   for (let i = 0; i < dirty.length; i += 25) {
     if (my !== epoch) return;
     const batch = dirty.slice(i, i + 25);
@@ -512,11 +626,7 @@ function applyServer(s: ServerItem, item: Item | null, updates: LocalRecord[]) {
   const rec: LocalRecord = { id: s.id, version: s.version, data: s.data, deleted: s.deleted, dirty: 0 };
   records.set(s.id, rec);
   updates.push(rec);
-  set((st) => {
-    const items = { ...st.items };
-    if (item) items[s.id] = item; else delete items[s.id];
-    return { items };
-  });
+  applyItems({ [s.id]: item });
 }
 
 async function resolveConflict(server: ServerItem, updates: LocalRecord[], my: number) {
@@ -525,7 +635,7 @@ async function resolveConflict(server: ServerItem, updates: LocalRecord[], my: n
   // Read local state only after the await, so edits made meanwhile are included.
   const local = records.get(server.id);
   if (!local) return;
-  const mine = get().items[server.id];
+  const mine = findItem(server.id);
   if (server.deleted || local.deleted || !mine) {
     // Server deleted & we edited → keep ours (re-push on top of tombstone).
     // We deleted & server edited → keep theirs (never lose content).
@@ -570,15 +680,7 @@ async function pull(my: number) {
       updates.push(rec);
       changed[s.id] = decoded[i];
     });
-    if (Object.keys(changed).length) {
-      set((st) => {
-        const items = { ...st.items };
-        for (const [id, it] of Object.entries(changed)) {
-          if (it) items[id] = it; else delete items[id];
-        }
-        return { items };
-      });
-    }
+    if (Object.keys(changed).length) applyItems(changed);
     await idb.putMany('items', updates);
     if (my !== epoch) return;
     cursor = res.cursor;

@@ -6,6 +6,7 @@ import { Overlays } from './components/overlays';
 import { Logo } from './components/Logo';
 import { flush, init, lock, noteActivity, sync } from './lib/vault';
 import { newNote, openDaily, goBack } from './lib/actions';
+import { checkNewOrphans } from './lib/assets';
 
 function useTheme() {
   const theme = useStore((s) => s.settings.theme);
@@ -89,8 +90,14 @@ function useGlobalEvents() {
   }, []);
 }
 
+function useOrphanCheck() {
+  const synced = useStore((s) => s.synced);
+  useEffect(() => { if (synced) void checkNewOrphans(); }, [synced]);
+}
+
 export function App() {
   const phase = useStore((s) => s.phase);
+  useOrphanCheck();
   useTheme();
   useGlobalEvents();
   useEffect(() => {

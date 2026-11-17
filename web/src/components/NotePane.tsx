@@ -9,7 +9,7 @@ import { Editor } from './Editor';
 import { Preview } from './Preview';
 import { get, set, useStore, type ViewMode } from '../store';
 import { dirname, noteTitle, type Note } from '../lib/model';
-import { moveItem, newNote, renameItem, setActiveContent, togglePin, trashItems } from '../lib/actions';
+import { deletePermanently, moveItem, newNote, renameItem, setActiveContent, togglePin, trashItems } from '../lib/actions';
 import { wrapSelection, toggleLinePrefix, insertText, toggleTask } from '../lib/editor-ext';
 import { addAttachment } from '../lib/vault';
 import { confirmDialog, openMenu, promptText } from './overlays';
@@ -103,9 +103,10 @@ export function NotePane() {
       },
     },
     { label: 'Toggle info panel', icon: <PanelRight size={15} />, onClick: () => set({ rightOpen: !get().rightOpen }) },
+    { label: 'Move to trash', icon: <Trash2 size={15} />, divider: true, onClick: () => trashItems(note) },
     {
-      label: 'Delete note', icon: <Trash2 size={15} />, danger: true, divider: true, onClick: async () => {
-        if (await confirmDialog(`Delete “${noteTitle(note.path)}”?`, 'This will be deleted on all your devices.', { danger: true, confirmLabel: 'Delete' })) trashItems(note);
+      label: 'Delete permanently', icon: <Trash2 size={15} />, danger: true, onClick: async () => {
+        if (await confirmDialog(`Permanently delete “${noteTitle(note.path)}”?`, 'It will be removed from every device and the server. This cannot be undone.', { danger: true, confirmLabel: 'Delete permanently' })) await deletePermanently(note);
       },
     },
   ]);
